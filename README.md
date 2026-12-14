@@ -12,8 +12,8 @@ Built and tested on a small slice of the BEIR **FiQA** financial QA dataset (a l
 - **Context assembly:** near-duplicate removal and trimming to a character budget before generation.
 - **Faithfulness verification:** after generation, an LLM check scores whether the answer is supported by the retrieved context.
 - **Streaming generation** of answers.
-- **Feedback logging:** every interaction (query type, strategy, `top_k`, relevance and faithfulness scores, answer, optional user feedback) is stored in SQLite.
-- **Adaptation engine (standalone):** reads the logs, scores each strategy per query type, and proposes strategy-map updates when another strategy performs better.
+- **Feedback logging:** completed retrieval/generation interactions (query type, strategy, `top_k`, relevance and faithfulness scores, answer, optional user feedback) are stored in SQLite. Cache hits return before logging.
+- **Adaptation engine (optional):** reads the logs, scores each strategy per query type, and can update the strategy map passed into `RAGPipeline`.
 - **Drift detection (standalone):** Population Stability Index (PSI) between reference corpus embeddings and recent query embeddings.
 - **Evaluation:** BEIR loaders and a RAGAS-based runner.
 - **Observability dashboard** built with Streamlit.
@@ -22,8 +22,8 @@ Built and tested on a small slice of the BEIR **FiQA** financial QA dataset (a l
 
 ```
 query
-  -> semantic cache hit? -> return cached result
   -> query analyzer + strategy router  (type, strategy, top_k)
+  -> semantic cache hit for that route? -> return cached result
   -> retrieval  (dense | sparse | hybrid, optional HyDE, graph expansion)
   -> relevance critic  -> query rewriter + hybrid retry if retrieval is poor
   -> context assembler  (dedupe, trim to budget)
@@ -62,6 +62,7 @@ Python 3.10+, Ollama (`llama3` for generation, `nomic-embed-text` for embeddings
 
    ```bash
    ollama pull llama3
+   ollama pull llama3.1
    ollama pull nomic-embed-text
    ```
 
@@ -146,13 +147,13 @@ This indexes the first 200 FiQA documents, runs 20 FiQA queries through the pipe
 | Top chunk score (mean over logged queries) | 0.838 |
 | Context recall (RAGAS) | 0.167 |
 
-**How to read these numbers.** They are a small-scale sanity check, not a FiQA benchmark result. The index holds only 200 of FiQA's documents, so for many of the 20 queries the gold documents are probably not in the index, which would pull context recall down. Faithfulness and relevance are scored by the local LLM and averaged over every query in the log database, not only the 20 evaluation queries. Standard retrieval metrics (nDCG, MRR) are not yet part of the evaluation runner.
+**How to read these numbers.** They are a small-scale sanity check, not a FiQA benchmark result. The index holds only 200 of FiQA's documents. The first 20 queries selected by the runner have 0 known test-qrel entries in the downloaded FiQA qrels split, so the run has 0 known gold documents to retrieve. Faithfulness and relevance are scored by the local LLM and averaged over every query in the log database, not only the 20 evaluation queries. Standard retrieval metrics (nDCG, MRR) are not yet part of the evaluation runner.
 
 ## Status
 
 - **The optional feedback loop can now be supplied to the pipeline.** Pass an `AdaptationEngine` to `RAGPipeline(..., adaptation_engine=engine)`; after `engine.run()` updates its strategy map, `route()` uses that map. With no engine supplied, routing remains unchanged and uses the fixed `STRATEGY_MAP` in `retrieval/strategy_router.py`. Semantic-cache entries are scoped by query type, strategy, and `top_k`, so adapted routing cannot reuse an answer generated with an older route. Likewise, `DriftDetector` is not called by the pipeline.
 - Both modules have self-tests that run on simulated data: `python -m adaptation.adaptation_engine` and `python -m adaptation.drift_detector`.
-- Next step: connect `AdaptationEngine.get_strategy()` to the router and run the drift check on a schedule.
+- Next step: run `AdaptationEngine.run()` automatically on a schedule and run the drift check on a schedule.
 
 ## Notes
 
